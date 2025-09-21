@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Simple Racing Game with Keyboard + Hand Gestures</title>
+<style>
+  body {
+    margin: 0;
+    background: #222;
+    color: #eee;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    font-family: sans-serif;
+  }
+  canvas {
+    background: #555;
+    display: block;
+    margin-top: 10px;
+  }
+  #info {
+    margin-top: 10px;
+  }
+  #video {
+    display: none;
+  }
+</style>
+</head>
+<body>
+<h1>Racing Game with Keyboard + Hand Gestures</h1>
+<canvas id="gameCanvas" width="480" height="640"></canvas>
+<div id="info">Use arrow keys or swipe left/right in front of your webcam to move.</div>
+
+<!-- Video feed for hand gesture detection (hidden) -->
+<video id="video" width="480" height="360" autoplay muted></video>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-core"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-converter"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/handpose"></script>
+
+<script>
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+  const video = document.getElementById('video');
+
+  let model;
+  let handPositions = [];
+  const maxHandHistory = 5;
+
+  // Car state
+  const car = {
+    x: canvas.width / 2 - 25,
+    y: canvas.height - 120,
+    width: 50,
+    height: 100,
+    speed: 5,
+  };
+
+  // Keyboard control state
+  const keys = {
+    left: false,
+    right: false,
+  };
+
+  // Setup webcam video stream
+  async function setupCamera() {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: 480, height: 360 },
+      audio: false,
+    });
+    video.srcObject = stream;
+
+    return new Promise((resolve) => {
+      video.onloadedmetadata = () => {
+        resolve(video);
+      };
+    });
+  }
+
+  // Load handpose model
+  async function loadHandposeModel() {
+    model = await handpose.load();
+    console.log("Handpose model loaded");
+  }
+
+  // Draw the car as a simple rectangle with a color
+  function drawCar() {
+    ctx.fillStyle = 'red';
+    ctx.fillRect(car.x, car.y, car.width, car.height);
+  }
+
+  // Draw road lanes
+  function drawRoad() {
+    ctx.fillStyle = '#333';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.strokeStyle = 'white';
+    ctx.lineWidth = 4;
+    const laneWidth = canvas.width / 3;
+    // Draw lane lines
+    ctx.setLineDash([20, 15]);
+    for (let i = 1; i < 3; i++) {
+      ctx.beginPath();
+      ctx.moveTo(i * laneWidth, 0);
+      ctx.lineTo(i * laneWidth, canvas.height);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  // Update car position based on keyboard input
+  function updateCarPosition() {
+    if (keys.left) {
+      car.x -= car.speed;
+    }
+    if (keys.right) {
+      car.x += car.speed;
+    }
+    // Clamp car position to canvas bounds
+    if (car.x < 0) car.x = 0;
+    if (car.x + car.width > canvas.width) car.x = canvas.width - car.width;
+  }
+
+  // Gesture detection: interpret hand movement as left/right swipe
+  function detectGesture() {
+    if (handPositions.length < maxHandHistory) return;
+
+    // Calculate average horizontal velocity (deltaX)
+    let deltaX = 0;
+    for (let i = 1; i < handPositions.length; i++) {
+      deltaX += handPositions[i].x - handPositions[i - 1].x;
+    }
+    deltaX /= (handPositions.length - 1);
+
+    // Threshold for swipe detection
+    const threshold = 5;
+
+    if (deltaX > threshold) {
+      // Swipe right
+      keys.right = true;
+      keys.left = false;
+    } else if (deltaX < -threshold) {
+      // Swipe left
+      keys.left = true;
+      keys.right = false;
+    } else {
+      keys.left = false;
+      keys.right = false;
+    }
+  }
+
+  // Main game loop
+  async function gameLoop() {
+    drawRoad();
+    updateCarPosition();
+    drawCar();
+
+    if (model) {
+      // Detect hand landmarks
+      const predictions = await model.estimateHands(video, true);
+      if (predictions.length > 0) {
+        // Use wrist position (landmark 0) as hand position
+        const wrist = predictions[0].landmarks[0];
+        // Store hand X position in history
+        handPositions.push({ x: wrist[0], y: wrist[1] });
+        if (handPositions.length > maxHandHistory) {
+          handPositions.shift();
+        }
+        detectGesture();
+      } else {
+        // No hand detected, reset keys to false to avoid stuck movement
+        keys.left = false;
+        keys.right = false;
+        handPositions.length = 0;
+      }
+    }
+
+    requestAnimationFrame(gameLoop);
+  }
+
+  // Keyboard event handlers
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowLeft') keys.left = true;
+    if (e.key === 'ArrowRight') keys.right = true;
+  });
+
+  window.addEventListener('keyup', (e) => {
+    if (e.key === 'ArrowLeft') keys.left = false;
+    if (e.key === 'ArrowRight') keys.right = false;
+  });
+
+  // Initialize everything
+  async function init() {
+    await setupCamera();
+    await loadHandposeModel();
+    gameLoop();
+  }
+
+  init();
+</script>
+</body>
+</html>
